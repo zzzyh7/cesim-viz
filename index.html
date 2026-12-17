@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cesim 决策看板 · 尖烽时刻结果可视化</title>
+<meta name="description" content="CESIM / 尖烽时刻商赛的决策看板：把结果页变成可对比、可复盘、可存档的面板。四维打分、对手画像、13 条诊断处方、单位成本与国别利润、产销存、需求弹性、AI 记录官。纯本地运行，数据只在你的浏览器里处理。">
+<meta name="keywords" content="CESIM,Cesim Firm,尖烽时刻,商业模拟,商赛,决策看板,对手画像,需求弹性,产销存,复盘">
+<meta name="theme-color" content="#0b0f16">
+<meta name="robots" content="index,follow">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Cesim 决策看板 · 尖烽时刻结果可视化">
+<meta property="og:description" content="拖入 Cesim 结果 Excel，自动生成四维打分、对手画像、诊断处方、单位成本、产销存与需求弹性。纯本地运行。">
+<link rel="icon" type="image/x-icon" href="assets/cesim-viz.ico">
+<link rel="stylesheet" href="styles.css">
+<script src="vendor/echarts.min.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="data/aliases.js"></script>
+<script src="data/demo-inline.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="dot"></span>CESIM 决策看板 <small>尖烽时刻 · 结果可视化</small></div>
+  <div class="rounds" id="rounds"></div>
+  <div class="topbtns">
+    <button class="btn primary" id="btn-open">载入结果数据</button>
+    <button class="btn ghost" id="btn-demo">示例回合</button>
+    <button class="btn ghost" id="btn-clear" title="清空已载入的回合">清空</button>
+    <input type="file" id="file" multiple accept=".xlsx,.xls,.xlsm,.csv,.json,.html,.htm" hidden>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="side">
+    <h4>数据源</h4>
+    <div class="dropzone" id="dz">
+      <b>拖入文件即可</b>
+      平台「下载到Excel」的 .xlsx<br>或另存的结果页 .html<br>或本工具的 export.json<br><span style="color:var(--acc2)">⚠ Excel 是上一回合的结果</span>
+    </div>
+
+    <h4>我方小组</h4>
+    <select id="me-select"></select>
+
+    <h4>视图</h4>
+    <nav class="nav" id="nav">
+      <button data-view="overview" class="on"><span class="ic">▣</span>总览 · 我现在在哪</button>
+      <button data-view="diag"><span class="ic">✎</span>诊断 · 改什么</button>
+      <button data-view="review"><span class="ic">▤</span>复盘 · 钱去哪了</button>
+      <button data-view="record"><span class="ic">✍</span>记录官 · 存档</button>
+    </nav>
+
+    <h4>趋势指标</h4>
+    <select id="metric-select"></select>
+
+    <h4>对比小组</h4>
+    <div class="teamlist" id="teamlist"></div>
+    <p class="hint">勾选用于趋势线</p>
+  </aside>
+
+  <main id="main">
+
+    <!-- ① 总览 -->
+    <div class="view on" id="v-overview">
+      <div class="kpis" id="kpis"></div>
+      <div class="presets" id="bsc-presets"></div>
+      <div class="bsc-cards" id="bsc-cards"></div>
+      <div class="grid2">
+        <div class="card">
+          <div class="hd"><h3>累计收益排行</h3><div class="tools"><button class="mini" data-png="c-rank">PNG</button></div></div>
+          <div class="chart tall" id="c-rank"></div>
+        </div>
+        <div class="card">
+          <div class="hd"><h3>规模 vs 盈利 · 气泡=累计收益</h3><div class="sub">右上角＝又大又赚钱</div></div>
+          <div class="chart tall" id="c-scatter"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ② 诊断 -->
+    <div class="view" id="v-diag">
+      <div class="act-summary" id="act-summary"></div>
+      <div class="act-grid" id="act-list"></div>
+      <div class="card" style="margin-top:14px">
+        <div class="hd">
+          <h3>对手画像 · <span id="oppo-sub">每轮自动生成</span></h3>
+          <div class="tools"><button class="mini" id="oppo-ai" title="用模型写一段对手动向；没 Key 用内置规则">AI 写动向</button></div>
+        </div>
+        <div class="oppo-head" id="oppo-head"></div>
+        <div class="tablewrap" id="oppo-table" style="max-height:420px"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="hd"><h3>判据清单 · 25 条硬指标</h3><div class="sub">✓ 达标 · ✗ 未达标 · · 无数据</div></div>
+        <div class="tablewrap" id="snow-table" style="max-height:430px"></div>
+      </div>
+      <p class="hint">规则与判据读的是派生指标（产能利用率、折旧率、库存/产量、价格名次、单位均价），换回合换市场自适应；数据不足时自动跳过。</p>
+    </div>
+
+    <!-- ③ 复盘 -->
+    <div class="view" id="v-review">
+      <div class="grid2">
+        <div class="card">
+          <div class="hd"><h3>利润瀑布 · <span id="wf-team">我方</span></h3><div class="sub">收入如何一路变成净利润</div></div>
+          <div class="chart tall" id="c-waterfall"></div>
+        </div>
+        <div class="card">
+          <div class="hd"><h3>成本占收入结构 · %</h3><div class="sub">柱顶＝成本/收入 · 越过 100% 线就是亏钱</div></div>
+          <div class="chart tall" id="c-margin"></div>
+        </div>
+      </div>
+      <div class="grid2" style="margin-top:14px">
+        <div class="card">
+          <div class="hd"><h3>多回合趋势</h3><div class="sub" id="trend-sub"></div></div>
+          <div class="chart" id="c-trend"></div>
+        </div>
+        <div class="card">
+          <div class="hd"><h3>排名变化</h3><div class="sub">纵轴名次，越上越好</div></div>
+          <div class="chart" id="c-ranktrend"></div>
+        </div>
+      </div>
+      <p class="hint">趋势需要 ≥2 个回合：每回合结束后把「下载到Excel」一起拖进来即可。</p>
+      <div class="card" style="margin-top:14px">
+        <div class="hd">
+          <h3>单位成本拆解 · 每单位（欧元）</h3>
+          <div class="sub">平台「概要」直接给的制造口径 + 损益表推算的销售口径</div>
+        </div>
+        <div id="unit-cost"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="hd">
+          <h3>国别 × 产品 · 谁在赚钱</h3>
+          <div class="sub" id="geo-sub">收入按量×价拆，变动成本按产品分摊，期间费用按收入分摊</div>
+        </div>
+        <div id="geo-profit"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="hd">
+          <h3>产销存 · 生产 → 销售 → 库存（千单位）</h3>
+          <div class="sub" id="flow-sub">期初 + 生产 − 销售 − 大客户订单 = 期末</div>
+        </div>
+        <div id="flow-table"></div>
+        <div class="hd" style="margin-top:16px"><h3 style="font-size:12.5px;color:var(--txt2)">全场产销存对比</h3></div>
+        <div class="tablewrap" id="flow-teams" style="max-height:330px"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="hd">
+          <h3>需求弹性 · 换个价，量变多少</h3>
+          <div class="sub" id="elas-sub">E = ln(Q₂/Q₁) ÷ ln(P₂/P₁)，用「需求」不用「销售」</div>
+        </div>
+        <div id="elas-table"></div>
+      </div>
+    </div>
+
+    <!-- ④ 记录官 -->
+    <div class="view" id="v-record">
+      <div class="rec-top" id="rec-top"></div>
+      <div class="card" id="ai-card">
+        <div class="hd"><h3>AI 记录官</h3><div class="sub">把<strong>已结算回合</strong>的事实包整理成 5 行复盘 —— 产出可编辑，不做黑箱</div></div>
+        <div class="ai-row">
+          <select id="ai-provider" style="width:190px"></select>
+          <input type="text" id="ai-model" placeholder="模型名" style="width:170px">
+          <input type="password" id="ai-key" placeholder="API Key（只存在本机）" style="flex:1;min-width:180px">
+          <button class="btn primary" id="ai-gen">生成本轮记录</button>
+          <button class="btn ghost" id="ai-copy" title="无 Key / 无网时，把提示词复制到任意聊天窗口">复制提示词</button>
+        </div>
+        <div class="ai-out" id="ai-out"></div>
+      </div>
+      <div class="card">
+        <div class="hd"><h3>5 行复盘</h3><div class="sub">自动保存 · 决赛答辩素材</div></div>
+        <div class="rec-note" id="rec-note"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="hd">
+          <h3>决策快照 · 逐队对比</h3>
+          <div class="tools">
+            <div class="seg" id="snap-mode">
+              <button data-m="diff" class="on">与我方差</button>
+              <button data-m="abs">绝对值</button>
+              <button data-m="rank">位次</button>
+            </div>
+          </div>
+        </div>
+        <div class="snap-sum" id="snap-sum"></div>
+        <div class="tablewrap" id="rec-snapshot" style="max-height:600px"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="hd"><h3>预估 vs 实际</h3><div class="sub">平台「结果预估」是预测，偏差才是信息</div></div>
+        <div class="rec-est" id="rec-est"></div>
+        <div class="tablewrap" id="rec-history" style="max-height:280px"></div>
+      </div>
+      <p class="hint">平台导出的 Excel 是<b>已结算回合</b>的结果，文件名里的编号可能比实际结果晚一回合 —— 拖进来后<b>双击顶部的回合胶囊改名</b>即可对齐。建议命名 <code>R2_20261213_结果.xlsx</code>（轮次_日期_类型）。试用期结束会重置练习数据，每轮结束记得点「导出存档」。</p>
+    </div>
+
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
